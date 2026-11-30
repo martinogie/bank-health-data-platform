@@ -68,17 +68,48 @@ text into a test in `ingestion/tests/test_alerts.py` and extend the pattern.
 
 The alert says **Databricks refused the request (429 RESOURCE_EXHAUSTED; not confirmed as the
 daily quota)**. Databricks answered "Cannot create the resource, please try again later" without
-mentioning a quota. On 6 Nov 2026 this hit the Git folder update in `sync_databricks_job` with no
-compute used that day; a **Pull** in the browser then worked, and the next runs only had small
-updates to pull.
+mentioning a quota. It has hit the Git folder update (`PATCH /api/2.0/repos/<id>`) in
+`sync_databricks_job` twice in prod, on 6 Nov and 30 Nov 2026, both times with no compute used that
+day; a **Pull** in the browser worked straight after. It looks like a limit on Git pulls through the
+API, not the compute quota; Databricks doesn't document it for Free Edition. The lasting fix is to
+stop pulling the Git folder in the weekly run
+(ADR 0011, proposed: deploy the notebooks with the bundle).
 
-1. **Don't retry the run straight away.** Check whether compute was used today (Databricks →
-   Jobs & Pipelines → Runs). If runs did use a lot of compute, treat it as the daily quota (above).
-2. If the failed task is `sync_databricks_job`: open the Git folder `bank-health-data-platform`
-   in the browser, click the branch name → **Pull**. If that works, the folder is current; start
-   the run again (or wait for the next scheduled one).
-3. If the browser pull fails too, note its exact message and leave Databricks alone until the next
-   day.
+### What the task does by itself
+
+- **Skips the pull** when the Git folder is already at the commit deployed on the VM
+  (`ops/deployed_commit`, written by `deploy/deploy.sh`). Most weeks nothing changed, so no
+  Repos API write is made at all.
+- **On a 429, waits 3, then 6, then 12 minutes**, and checks the folder before each new try (a
+  pull you do in the browser meanwhile counts as success). After about 21 minutes it fails with
+  "Databricks refused the Git folder pull 4 times…", naming the folder and the commit to expect.
+- Airflow does **not** retry this task (`retries=0`): its retries would repeat the 21 minutes.
+
+### Pull by hand, then clear
+
+1. **Check it isn't the compute quota.** Databricks → *Jobs & Pipelines* → *Runs*: if runs used a
+   lot of compute today, follow [the daily quota section](#databricks-free-edition-daily-quota)
+   instead.
+2. **Pull the Git folder.** Databricks → *Workspace* → *Users* → you →
+   `bank-health-data-platform` → click the branch name (`main`) at the top → **Pull**.
+3. **Check the commit.** In the same dialog, the latest commit should be the one the failure
+   message names ("expect commit `abc1234`"; it is also in `ops/deployed_commit` on the VM:
+   `cat /srv/bank-health/app/ops/deployed_commit`). If the folder is *ahead* of it, main has
+   changes that aren't deployed yet; that has always been possible and is fine for one run, but
+   deploy soon.
+4. **Clear the task.** Airflow → the failed run → `sync_databricks_job` → **Clear** with
+   *Downstream* selected (not *Upstream*: the downloads and the upload are done and must not
+   repeat). The task now sees the folder at the deployed commit and skips the pull; the run
+   continues from there.
+5. **Check the outcome:** the *OK* message in Slack and Discord. If it's a Monday after 12:00 CT,
+   the late-run alert has already fired; that's expected.
+6. **If the browser Pull fails too**, note its exact message and leave Databricks alone until the
+   next day; then do steps 2–5.
+
+If `ops/deployed_commit` is missing on the VM (the first deploy of this change runs the old
+`deploy.sh`, which doesn't write it), the task pulls every week as before, with the same back-off.
+Write it once, as deploy:
+`git -C /srv/bank-health/app rev-parse HEAD > /srv/bank-health/app/ops/deployed_commit`.
 
 ## Snowflake credit cap reached
 
