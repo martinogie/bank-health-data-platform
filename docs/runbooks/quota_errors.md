@@ -117,15 +117,15 @@ Snowflake **resource monitors** cap credits per month and suspend a warehouse at
 
 | Monitor | Watches | Cap (credits / month) | Used by |
 |---|---|---|---|
-| `BANK_DEV_WH_MONITOR` | `BANK_DEV_WH` | 10 (raised for the Phase 4 dev work; kept by Martins' decision, 30 Nov 2026) | dev pipeline runs, dbt slim CI (pull requests only) |
-| `ACCOUNT_MONTHLY_CAP` | the whole account | 15 (raised for the Phase 4 dev work; kept by Martins' decision, 30 Nov 2026) | everything: prod's Monday runs on `BANK_WH` (about 0.31 credits a run), Power BI, the late-run watchdog on `BANK_OPS_WH` (about 0.07 a month), and dev |
+| `BANK_DEV_WH_MONITOR` | `BANK_DEV_WH` | 2 (since 30 Nov 2026; 10 during the Phase 4 dev work) | dev pipeline runs, dbt slim CI (pull requests only) |
+| `ACCOUNT_MONTHLY_CAP` | the whole account | 5 (since 30 Nov 2026; 15 during the Phase 4 dev work) | everything: prod's Monday runs on `BANK_WH` (about 0.31 credits a run), Power BI, the late-run watchdog on `BANK_OPS_WH` (about 0.07 a month), and dev |
 
 `BANK_DEV_WH` counts toward both caps. A prod run costs about 0.31 credits (measured, Oct 2026),
 so prod needs about 1.3–1.6 credits a month; the rest of the account cap is room for dev.
 
-Both caps were raised for the Phase 4 dev work (confirmed by Martins, 3 Nov 2026). The plan was
-to lower them again in November; on 30 Nov 2026 Martins decided to **keep 15 and 10**. The account
-is paid Standard since 29 Oct, so there is no trial deadline.
+Both caps were raised for the Phase 4 dev work (confirmed by Martins, 3 Nov 2026) and lowered by
+Martins to **5 and 2 on 30 Nov 2026** (used that month so far: 0.30 and 0.00). The account is paid
+Standard since 29 Oct, so there is no trial deadline.
 
 **Changing a cap.** The Terraform guard (`scripts/tf_guard.py`, ADR 0010) allows no updates, so a
 cap is changed in Snowsight, then written to `infra/terraform/snowflake/main.tf` so the next plan
