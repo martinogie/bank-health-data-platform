@@ -56,7 +56,7 @@ def test_the_repo_file_loads_and_every_entry_has_a_deadline():
     entries = credentials.load(Path(__file__).resolve().parents[2] / "ops" / "credentials.yml")
     assert entries and all("name" in e for e in entries)
     assert all(isinstance(credentials.deadline(e), date) for e in entries)
-    # the Phase 4 reminders were done on 30 Nov 2026 and removed
+    # the Phase 4 reminders were closed on 30 Nov 2026 and removed
     assert not [e for e in entries if "home IP" in e["name"] or "credit caps" in e["name"]]
 
 

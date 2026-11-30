@@ -155,10 +155,7 @@ resource "snowflake_account_role" "ops_watchdog_role" {
 
 resource "snowflake_resource_monitor" "account_monthly_cap" {
   name                      = "ACCOUNT_MONTHLY_CAP"
-  # Back to 5 on 30 Nov 2026 (raised to 15 for the Phase 4 dev work). Changed by Martins in
-  # Snowsight (ALTER RESOURCE MONITOR), then written here so the plan shows no change: the guard
-  # (scripts/tf_guard.py) allows no updates from Terraform (ADR 0010).
-  credit_quota              = 5
+  credit_quota              = 15
   frequency                 = "MONTHLY"
   start_timestamp           = "2026-10-25T23:11:11.583-05:00"
   notify_triggers           = [50, 80]
@@ -173,8 +170,7 @@ resource "snowflake_resource_monitor" "account_monthly_cap" {
 
 resource "snowflake_resource_monitor" "bank_dev_wh_monitor" {
   name            = "BANK_DEV_WH_MONITOR"
-  # Back to 2 on 30 Nov 2026 (raised to 10 for the Phase 4 dev work); changed the same way as above.
-  credit_quota    = 2
+  credit_quota    = 10
   frequency       = "MONTHLY"
   start_timestamp = "2026-10-25T23:13:37.047-05:00"
   notify_triggers = [75]
