@@ -57,7 +57,7 @@
 x-airflow-common:
   &airflow-common
   build: .
-  image: bank-health-airflow:3.3.2
+  image: bank-health-airflow:3.4.0
   env_file:
     - ${BANK_HEALTH_ENV_FILE:-../.env}
   environment:
