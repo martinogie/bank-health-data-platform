@@ -108,6 +108,33 @@ sudo -u gh-runner cat /srv/bank-health/secrets/.env   # Permission denied (expec
   The stack keeps running the previous image if the build failed. If the smoke check failed,
   fix forward with a pull request, or roll back (below).
 
+## Upgrading Airflow (a new version in the Dockerfile's FROM line)
+
+An Airflow upgrade also **migrates the metadata database** when the containers start
+(`airflow-init` runs `db migrate`), and that can't be undone by deploying the old image. So:
+
+1. **Test first:** the new image's migration and apiserver against a copy of a real metadata
+   database (done for 3.3.2 → 3.4.0 on 30 Nov 2026, with a copy of the dev database).
+2. **Back up the prod database just before approving the deploy** (as `deploy` on the VM, no run in
+   progress):
+   ```bash
+   cd /srv/bank-health/app/airflow
+   docker compose exec -T postgres pg_dump -U airflow -d airflow -Fc -f /tmp/airflow-before-upgrade.dump
+   docker compose cp postgres:/tmp/airflow-before-upgrade.dump /srv/bank-health/var/
+   ls -l /srv/bank-health/var/airflow-before-upgrade.dump
+   ```
+   It holds encrypted values and the admin password hash: treat it like a secret; delete it once the
+   next weekly run has passed.
+3. **Approve the deploy**, and check the log ends with `DEPLOYED <sha>`.
+4. **Rollback** (only if the new version can't be fixed forward): revert the upgrade PR and deploy
+   it, then restore the dump (`pg_restore --clean --if-exists --no-owner`, Airflow services
+   stopped, as in [cutover_and_rollback.md](cutover_and_rollback.md) step 5), because the old
+   version can't read the migrated database.
+
+The Airflow version is written only in the `FROM` line; `ingestion/tests/test_airflow_image.py`
+keeps it that way (on 30 Nov 2026 a Dependabot bump changed `FROM` but not a second version line,
+and the mixed image's apiserver failed to start in prod).
+
 ## Rolling back a bad deploy
 
 Preferred: revert the pull request on GitHub (*Revert* button), merge the revert, approve the

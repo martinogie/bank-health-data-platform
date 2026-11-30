@@ -5,14 +5,14 @@ only together with the website, at `bank.martinsogiekpolor.com/dbt`. **Nothing i
 
 ## Build (no database connection, no data)
 
-From the repo root, with the Airflow image (it has dbt 1.12.6 and dbt-snowflake 1.12.4):
+From the repo root, with the Airflow image (it has dbt 1.12.7 and dbt-snowflake 1.12.5):
 
 ```bash
 docker run --rm --entrypoint bash -v "$PWD/dbt:/src:ro" -v "$PWD/site_build:/out" \
   -e BANK_HEALTH_ENV=prod -e SNOWFLAKE_ACCOUNT=placeholder -e SNOWFLAKE_USER=placeholder \
   -e SNOWFLAKE_ROLE=placeholder -e SNOWFLAKE_WAREHOUSE=placeholder \
   -e SNOWFLAKE_PRIVATE_KEY_PATH=/nonexistent -e DO_NOT_TRACK=1 \
-  bank-health-airflow:3.3.2 -c 'cp -r /src /tmp/dbt && cd /tmp/dbt && D=/home/airflow/dbt_venv/bin/dbt &&
+  bank-health-airflow:3.4.0 -c 'cp -r /src /tmp/dbt && cd /tmp/dbt && D=/home/airflow/dbt_venv/bin/dbt &&
     $D deps --profiles-dir . && $D parse --profiles-dir . &&
     $D docs generate --profiles-dir . --no-compile --empty-catalog --static &&
     cp target/static_index.html /out/index.html'
