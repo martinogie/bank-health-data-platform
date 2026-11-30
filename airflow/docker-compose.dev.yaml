@@ -6,8 +6,8 @@
 # Dev writes BANK_HEALTH_DEV and bank_health_dev only, and skips the watchlist and manifest.
 name: bank-health-dev
 
-# Own image tag: building dev must never re-tag the image prod runs (bank-health-airflow:3.3.2).
-x-dev-image: &dev-image bank-health-airflow:3.3.2-dev
+# Own image tag: building dev must never re-tag the image prod runs (bank-health-airflow:3.4.0).
+x-dev-image: &dev-image bank-health-airflow:3.4.0-dev
 
 services:
   airflow-apiserver:
