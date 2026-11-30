@@ -1,7 +1,7 @@
 # Runbook: reserved IP for the VM and the Snowflake network policy
 
 Phase 4, PR 7. Goal: the pipeline's Snowflake user, `SVC_BANK_PIPELINE`, can log in only from the
-prod VM (and, until 20 Nov 2026, from Martins' home IP for the PC rollback). That needs a VM address
+prod VM. (Until 30 Nov 2026 also from Martins' home IP, for the PC rollback; now removed.) That needs a VM address
 that never changes: a **reserved** public IP instead of the ephemeral one it had.
 
 Price: **$0**. Oracle's live price list (checked 6 Nov 2026) has no charge item for public IP
@@ -46,13 +46,17 @@ pipeline logs in (no Databricks).
 
 **Rollback (instant):** `ALTER USER SVC_BANK_PIPELINE UNSET NETWORK_POLICY;`
 
-## 3. On 20 Nov 2026: remove the home IP
+## 3. Remove the home IP (done on 30 Nov 2026)
 
-The PC rollback window ends (`ops/credentials.yml` reminds 14 days ahead). As ACCOUNTADMIN:
+The PC rollback window ended on 19 Nov. As ACCOUNTADMIN:
 
 ```sql
 ALTER NETWORK RULE BANK_HEALTH.CONTROL.PIPELINE_ALLOWED_IPS SET VALUE_LIST = ('<VM_RESERVED_IP>');
+DESC NETWORK RULE BANK_HEALTH.CONTROL.PIPELINE_ALLOWED_IPS;   -- only the VM's address
 ```
+
+Since then the PC can't log in as `SVC_BANK_PIPELINE`, so the stopped PC prod stack can no longer
+act as a rollback. To use it again (an emergency), add the home IP back the same way, temporarily.
 
 ## If a login is refused
 
