@@ -49,6 +49,11 @@ main() {
     before="$(git rev-parse --short HEAD)"
     git merge --ff-only --quiet "$sha" || fail "cannot fast-forward $before to $sha"
     echo "checkout: $before -> $(git rev-parse --short HEAD)"
+    # The deployed commit, for sync_databricks_job: it skips the Databricks Git folder pull when the
+    # folder is already there (ingestion/databricks_jobs.py). Git-ignored; read through the ops mount.
+    # A failure here must not stop a half-done deploy: without the file the task just pulls as before.
+    git rev-parse HEAD > ops/deployed_commit \
+        || echo "WARNING: could not write ops/deployed_commit; the weekly run will pull the Git folder" >&2
 
     # Vault mode (airflow/.env has BANK_HEALTH_RUNTIME_SECRETS_DIR; docs/runbooks/vault.md):
     # refresh the secrets in RAM from OCI Vault before the containers are (re)created. A failed
