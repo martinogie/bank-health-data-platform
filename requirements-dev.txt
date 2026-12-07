@@ -1,10 +1,10 @@
 # Local development / unit tests (the Airflow image has its own airflow/requirements.txt)
 requests>=2.34.2
-pandas>=3.1.1
+pandas>=3.1.2
 pyarrow>=26.0.1
 pytest>=9.2.0
 snowflake-connector-python>=5.2.0
-playwright>=1.65.2
+playwright>=1.65.3
 pytest-playwright>=0.10.0
 databricks-sql-connector[pyarrow]==4.10.0
 psycopg[binary]==3.3.9
