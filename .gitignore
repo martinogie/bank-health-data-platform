@@ -23,8 +23,6 @@ data/acceptance/
 *.parquet
 .DS_Store
 .pytest_cache/
-# the commit deploy.sh deployed on this machine (read by sync_databricks_job)
-ops/deployed_commit
 # local handover notes (contain account details) - keep off GitHub
 CLAUDE.md
 dbt/.user.yml

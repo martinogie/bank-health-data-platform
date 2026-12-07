@@ -91,6 +91,18 @@ come from the Git folder.
   Edition limits. If it fails, it fails during a deploy you are watching, and re-running the
   deploy is safe; it can no longer stop a Monday run.
 
+## Implementation
+
+- **Dev step:** PR #84 (7 Dec 2026). The dev target deploys its notebooks; the dev pipeline only
+  checks them.
+- **Prod step:** `deploy/bundle_deploy.sh`, run by `deploy.sh` after the Vault fetch and before the
+  containers. Two details differ from the text above: the VM reuses the prod Databricks token
+  Airflow already uses (`prod-databricks-token` in OCI Vault), so no deploy token moves into Vault;
+  and the script installs the pinned CLI (1.28.0, SHA-256 checked) itself. The job carries a
+  `deployed_commit` tag. The stopgap code from PR #75 and the "Databricks bundle (prod)" workflow
+  are removed. Runbooks: `docs/runbooks/deploy.md` ("The Databricks step", including the one-time
+  re-run of the first deploy) and `docs/runbooks/databricks_bundle.md`.
+
 ## Conclusion
 
 _To be written by Martins._

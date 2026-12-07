@@ -99,14 +99,54 @@ sudo -u gh-runner cat /srv/bank-health/secrets/.env   # Permission denied (expec
 
 - **After a merge:** CI runs on `main`. When it is green, the *Deploy* run appears in the Actions
   tab, "Waiting for review". Open it → **Review deployments** → tick `production` → **Approve and
-  deploy**. The log ends with `smoke check passed` and `DEPLOYED <sha>`.
+  deploy**. The log shows `BUNDLE DEPLOYED (prod)` and ends with `smoke check passed` and
+  `DEPLOYED <sha>`.
 - **By hand** (e.g. after the VM was rebuilt): Actions → *Deploy* → **Run workflow** on `main`,
   then approve as above.
 - **Don't approve on a Monday morning** before the weekly run has finished: the deploy would be
   refused anyway while the run is in progress.
 - **A deploy failed?** The log says why (`DEPLOY REFUSED: ...` or `SMOKE CHECK FAILED: ...`).
   The stack keeps running the previous image if the build failed. If the smoke check failed,
-  fix forward with a pull request, or roll back (below).
+  fix forward with a pull request, or roll back (below). `BUNDLE DEPLOY REFUSED: ...`: see
+  [databricks_bundle.md](databricks_bundle.md), "If something goes wrong"; the containers were
+  not touched.
+
+## The Databricks step (ADR 0011)
+
+Every deploy also deploys the Databricks Asset Bundle to prod: `deploy.sh` runs
+`deploy/bundle_deploy.sh` after the Vault fetch and before the containers. It uploads
+`databricks/notebooks` from the commit being deployed to the bundle's prod folder
+(`/Workspace/Users/<me>/.bundle/bank_health/prod/files`) and points the job `bank_health_pipeline`
+at it, so the Monday run uses exactly the approved commit's notebooks and makes no Git call.
+
+- **CLI:** Databricks CLI 1.28.0 (`linux_arm64`), installed by the script on first use into
+  `/srv/bank-health/tools/databricks-cli/1.28.0/`, after checking the release zip's SHA-256. To
+  upgrade: change `version` and `sha256` in `bundle_deploy.sh` (the checksum from the release's
+  `SHA256SUMS` file), test a plan from the PC, merge.
+- **Credentials:** the prod Databricks token Airflow already uses (OCI Vault `prod-databricks-token`,
+  read from RAM) and `DATABRICKS_HOST` from the secrets `.env`. Never printed; no extra secret.
+- **Guard:** `bundle plan -t prod` must say `0 to add, N to change, 0 to delete`, or nothing is
+  deployed.
+- **Order:** if the bundle step fails, the deploy stops before the containers are rebuilt: the
+  stack and the job's previous notebooks stay as they were. Re-running the deploy is safe.
+
+### First deploy of ADR 0011 (once)
+
+`deploy.sh` is read into memory before the fast-forward, so the deploy that **adds** the bundle
+step still runs the old script: it updates the containers but doesn't deploy the bundle. The new
+code then expects notebooks that aren't there yet. So, the day it's merged (not a Monday morning):
+
+1. Approve the *Deploy* run as usual. It ends with `DEPLOYED <sha>`, but no `BUNDLE DEPLOYED` line.
+2. Open the same run → **Re-run all jobs** → approve again. This time the new `deploy.sh` runs:
+   the log shows the CLI install, the plan (`0 to add, 1 to change, 0 to delete`) and
+   `BUNDLE DEPLOYED (prod)`, then `DEPLOYED <sha>`. (If `main` moved in between, approve the newer
+   run instead.)
+3. Check in Databricks → *Jobs & Pipelines* → `bank_health_pipeline` → *Tasks*: the notebook paths
+   are under `.bundle/bank_health/prod/files/databricks/notebooks`, and the job's tags include
+   `deployed_commit` = the deployed commit. Still one job of that name.
+
+If step 2 is forgotten, the Monday run fails at `sync_databricks_job` with "no notebooks deployed
+at ...: ... re-run the latest Deploy workflow run"; do that, then clear the task with downstream.
 
 ## Upgrading Airflow (a new version in the Dockerfile's FROM line)
 
@@ -144,6 +184,7 @@ deploy. In an emergency, as `deploy` on the VM:
 cd /srv/bank-health/app
 git log --oneline -5                       # find the last good commit
 git reset --hard <good sha>                # the next normal deploy fast-forwards from here
+deploy/bundle_deploy.sh                    # the notebooks and job of that commit (ADR 0011)
 cd airflow && docker compose build && docker compose up -d --wait && ../deploy/smoke_check.sh
 ```
 

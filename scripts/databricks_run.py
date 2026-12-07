@@ -1,6 +1,6 @@
 r"""Run Databricks notebooks one by one, in the environment set by BANK_HEALTH_ENV.
 
-    prod  pulls the Git folder to the latest main, runs against catalog bank_health
+    prod  runs the notebooks the VM deploy put in the bundle's prod folder, against bank_health
     dev   uploads this checkout's notebooks to a plain workspace folder, runs against
           bank_health_dev (so an unpushed branch can be tested without touching prod)
 

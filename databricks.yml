@@ -1,18 +1,18 @@
-# Databricks Asset Bundle (Phase 4, PR 9): the Databricks job definitions as code.
+# Databricks Asset Bundle: the Databricks jobs and their notebooks, as code.
 #
-# The bundle owns the two existing jobs (bound, not recreated: no duplicates):
-#   prod  bank_health_pipeline       notebooks from the Git folder (pulled to main by the pipeline)
-#   dev   bank_health_pipeline_dev   notebooks uploaded from a checkout by the dev pipeline
-# It defines the jobs only. Notebooks reach the workspace as before, so the bundle uploads no files.
-# Airflow's sync_databricks_job no longer rewrites the job; it only checks the job exists and makes
-# the notebooks current (ingestion/databricks_jobs.py).
+# The bundle owns the two existing jobs (bound, not recreated: no duplicates) and, since ADR 0011,
+# deploys their notebooks too: it uploads databricks/notebooks from a checkout to the bundle's own
+# folder (${workspace.file_path}) and the job runs them from there. No Git folder, no Repos API.
+#   prod  bank_health_pipeline       deployed by deploy/deploy.sh on the VM (deploy/bundle_deploy.sh),
+#                                    from the commit being deployed, behind the GitHub approval
+#   dev   bank_health_pipeline_dev   deployed from a dev checkout before a dev run
+# Airflow's sync_databricks_job only checks the job and the notebooks are there (ingestion/databricks_jobs.py).
 #
 #   databricks bundle validate -t dev --profile bank-health
 #   databricks bundle deploy   -t dev --profile bank-health      # dev: from Martins' PC
-#   prod: .github/workflows/databricks_bundle.yml, through the GitHub "production" approval
 #
 # The workspace address is not written here (public repo): the CLI takes it from the login
-# profile (--profile bank-health) or DATABRICKS_HOST (GitHub secret).
+# profile (--profile bank-health) or DATABRICKS_HOST (the VM's secrets .env).
 #
 # Keep in step with ingestion/databricks_jobs.py (NOTEBOOK_TASKS, ENVIRONMENT_VERSION): a unit
 # test compares them.
@@ -49,6 +49,8 @@ resources:
       tags:
         project: bank_health
         env: ${var.env}
+        # the commit the notebooks were deployed from (in the Databricks UI: the job's tags)
+        deployed_commit: ${bundle.git.commit}
       environments:
         - environment_key: pinned
           spec:
@@ -105,8 +107,7 @@ resources:
 targets:
   dev:
     default: true
-    # ADR 0011: the bundle uploads the notebooks (from this checkout) and the job runs them from the
-    # bundle's own folder. Deploy before a dev run: databricks bundle deploy -t dev --profile bank-health
+    # Deploy before a dev run: databricks bundle deploy -t dev --profile bank-health
     sync:
       paths:
         - databricks/notebooks
@@ -116,14 +117,14 @@ targets:
       job_name: bank_health_pipeline_dev
       notebook_root: ${workspace.file_path}/databricks/notebooks
   prod:
-    # Until the prod step of ADR 0011: no files uploaded; the job runs from the Git folder.
+    # ADR 0011: as dev, from the commit deploy.sh is deploying (deploy/bundle_deploy.sh).
     sync:
-      exclude:
-        - "**"
+      paths:
+        - databricks/notebooks
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/prod
     variables:
       env: prod
       catalog: bank_health
       job_name: bank_health_pipeline
-      notebook_root: /Users/${workspace.current_user.userName}/bank-health-data-platform/databricks/notebooks
+      notebook_root: ${workspace.file_path}/databricks/notebooks

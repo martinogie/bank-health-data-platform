@@ -24,7 +24,7 @@ def git_modes(pattern: str) -> dict[str, str]:
 
 def test_deploy_scripts_are_executable_in_git():
     modes = git_modes("deploy/*.sh")
-    assert {"deploy/deploy.sh", "deploy/smoke_check.sh"} <= set(modes)
+    assert {"deploy/deploy.sh", "deploy/smoke_check.sh", "deploy/bundle_deploy.sh"} <= set(modes)
     not_executable = sorted(path for path, mode in modes.items() if mode != "100755")
     assert not not_executable, f"run: git update-index --chmod=+x {' '.join(not_executable)}"
 
