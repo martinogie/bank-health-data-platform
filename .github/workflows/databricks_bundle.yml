@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Databricks CLI 1.22.1 (pinned by commit)
-        uses: databricks/setup-cli@e1dad86b08f6ea07707aea128ec4bfa76af8db55   # v1.28.0
+        uses: databricks/setup-cli@1bca69a5e7bb003a1e8185ee32366bf05d3acbad   # v1.30.0
       - name: Validate
         run: databricks bundle validate -t prod
       - name: Plan (what the deploy will change), and refuse to create or delete a job
