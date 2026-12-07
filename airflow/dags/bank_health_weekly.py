@@ -17,7 +17,7 @@ this DAG fails to load. Only prod publishes the watchlist and the dbt manifest.
 | `upload_raw` | fresh files and their schema files -> Databricks Volume; reused files only if the Volume lacks them | uploads overwrite |
 | `save_watermarks` | remember how far we got (after the upload succeeded). Backfill: not moved | writes the same values again |
 | `decide_retrain` | retrain only if a new FDIC quarter arrived or `retrain_model` is true. Backfill: never | pure decision |
-| `sync_databricks_job` | prod: pull the Git folder to main (skipped if already at the deployed commit; on a 429, waits 3/6/12 min then asks for a manual pull); dev: upload this checkout's notebooks. Check the job exists (its definition is the bundle's, `databricks.yml`) | both idempotent; no Airflow retries |
+| `sync_databricks_job` | prod: pull the Git folder to main (skipped if already at the deployed commit; on a 429, waits 3/6/12 min then asks for a manual pull); dev: check the notebooks `databricks bundle deploy -t dev` uploaded (ADR 0011). Check the job exists (its definition is the bundle's, `databricks.yml`) | both idempotent; no Airflow retries |
 | `run_databricks_job` | bronze -> silver -> gold -> train (only if `decide_retrain` says so) -> score -> monitor | Auto Loader checkpoints; silver/gold/scores overwrite; job allows 1 run at a time |
 | `load_snowflake` | Databricks exports -> Snowflake `RAW` | each table replaced by an atomic swap |
 | `sanity_check_top20` | fails if the 20 riskiest scored banks include a new bank, a foreign-bank office or a 0% capital ratio | read-only |
@@ -515,7 +515,7 @@ def bank_health_weekly():
 
     @task(
         doc_md="Make the notebooks current (prod: pull the Git folder to main, skipped when it is already "
-        "at the deployed commit; dev: upload) and check the job exists. The job definition is owned by "
+        "at the deployed commit; dev: check the bundle-deployed notebooks) and check the job exists. The job definition is owned by "
         "the Databricks Asset Bundle (databricks.yml). On a 429 it waits 3, 6 and 12 minutes itself, "
         "then fails asking for a pull by hand (docs/runbooks/quota_errors.md), so no Airflow retries.",
         retries=0,  # the 429 back-off is inside the task; Airflow retries would repeat its 21 minutes
@@ -525,7 +525,8 @@ def bank_health_weekly():
         from ingestion import databricks_jobs as dj
 
         api = dj.DatabricksAPI.from_env()
-        dj.sync_notebooks(api, ENV)  # prod: pull the Git folder to main; dev: upload the notebooks
+        # prod: pull the Git folder to main; dev: check the bundle-deployed notebooks (ADR 0011)
+        dj.sync_notebooks(api, ENV)
         # The job definition is the bundle's (databricks.yml); only check it exists, never rewrite it.
         return dj.existing_job_id(api, JOB_NAME or "")
 

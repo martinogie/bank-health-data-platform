@@ -101,7 +101,14 @@ def test_databricks_yml_matches_the_job_definition_in_code():
             s.databricks_catalog,
             s.databricks_job_name,
         )
-        assert v["notebook_root"].endswith(f"/{s.databricks_folder}/databricks/notebooks")
+    # dev runs the notebooks the bundle deployed (ADR 0011); prod still runs its Git folder
+    dev, prod = bundle["targets"]["dev"], bundle["targets"]["prod"]
+    assert dev["variables"]["notebook_root"] == "${workspace.file_path}/databricks/notebooks"
+    assert dev["sync"] == {"paths": ["databricks/notebooks"]}
+    assert prod["variables"]["notebook_root"].endswith(
+        f"/{SETTINGS['prod'].databricks_folder}/databricks/notebooks"
+    )
+    assert prod["sync"] == {"exclude": ["**"]}  # uploads nothing until the prod step
 
 
 def test_find_git_folder_falls_back_to_path_lookup():
