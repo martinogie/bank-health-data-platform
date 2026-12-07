@@ -1,19 +1,17 @@
 """Databricks job definition + helpers: sync the notebooks, create/update the job.
 
-What runs where follows BANK_HEALTH_ENV (ingestion/environment.py):
-    prod  job bank_health_pipeline      notebooks from the Git folder, pulled to main (skipped when
-                                        it is already at the deployed commit, ops/deployed_commit)
-    dev   job bank_health_pipeline_dev  notebooks deployed by the bundle (ADR 0011):
-                                        `databricks bundle deploy -t dev` uploads them from a
-                                        checkout to the bundle's own folder; the pipeline only
-                                        checks they are there
+What runs where follows BANK_HEALTH_ENV (ingestion/environment.py). Both jobs run the notebooks
+the Databricks Asset Bundle deployed to its own folder (ADR 0011); the pipeline only checks they
+are there and makes no Git folder or Repos API call:
+    prod  job bank_health_pipeline      deployed by deploy/deploy.sh on the VM (deploy/bundle_deploy.sh)
+    dev   job bank_health_pipeline_dev  deployed from a checkout: `databricks bundle deploy -t dev`
 
 The job runs the notebooks in order on serverless compute:
     bronze -> silver -> gold -> train_model -> score
 Since Phase 4 (PR 9) the job definitions are owned by the Databricks Asset Bundle
-(databricks.yml): the jobs are deployed with `databricks bundle deploy`, prod through the GitHub
-"production" approval. The pipeline only checks the job exists (`existing_job_id`) and makes the
-notebooks current; it no longer rewrites the job, so the two can't overwrite each other.
+(databricks.yml): the jobs are deployed with `databricks bundle deploy`, prod by the VM deploy
+(behind the GitHub "production" approval). The pipeline only checks the job (`existing_job_id`) and
+the notebooks exist; it never rewrites the job, so the two can't overwrite each other.
 `job_settings` stays as the reference a unit test compares databricks.yml with.
 
 `retrain` defaults to "false": weekly runs score with the current @champion model;
@@ -24,10 +22,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
-import time
-from collections.abc import Callable
-from pathlib import Path
 
 import requests
 
@@ -36,20 +30,14 @@ from ingestion.environment import settings as current_settings
 
 log = logging.getLogger(__name__)
 
-PROD_GIT_BRANCH = "main"
 BUNDLE_NAME = "bank_health"  # databricks.yml bundle.name
-# The commit deployed on this machine: written by deploy/deploy.sh to ops/deployed_commit (git-ignored,
-# mounted read-only at /opt/airflow/ops). The environment variable overrides it (tests, manual runs).
-DEPLOYED_COMMIT_FILE = Path(__file__).resolve().parent.parent / "ops" / "deployed_commit"
-DEPLOYED_COMMIT_ENV = "BANK_HEALTH_DEPLOYED_COMMIT"
-# Waits (minutes) after a 429 on the Git folder pull, before each new try: 3 + 6 + 12 = 21 minutes,
-# then stop. Databricks refused this call in prod on 6 Nov and 30 Nov 2026 (429 RESOURCE_EXHAUSTED,
-# no compute used); retries seconds apart don't help, a pull in the browser did.
-GIT_PULL_WAITS_MINUTES = (3, 6, 12)
-# The error message must not contain the word "quota" (not even the runbook's file name): the alert
-# would then report the daily compute quota instead of this 429 (ingestion/alerts.py). The alert adds
-# the runbook link itself.
-GIT_PULL_RUNBOOK = 'the runbook section "Databricks refused a request (429)" linked in the alert'
+# What to do when a target's notebooks are missing (docs/runbooks/databricks_bundle.md).
+HOW_TO_DEPLOY = {
+    "prod": "the VM deploy puts them there (deploy/bundle_deploy.sh): re-run the latest Deploy workflow "
+    "run on GitHub, then clear sync_databricks_job with downstream (docs/runbooks/deploy.md)",
+    "dev": "run `databricks bundle deploy -t dev --profile bank-health` from the checkout first "
+    "(docs/runbooks/databricks_bundle.md)",
+}
 # Serverless environment version for every notebook (Python 3.11, numpy 1.23). Training and
 # scoring must share it: a pickled model may not load in another one. Model v5 was trained here.
 # Change it only together with a retrain, and update docs/model_card.md and EXPECTED_ENVIRONMENT
@@ -95,111 +83,6 @@ def _me(api: DatabricksAPI) -> str:
     return api.call("GET", "/api/2.0/preview/scim/v2/Me")["userName"]
 
 
-def find_git_folder(api: DatabricksAPI, folder: str) -> dict:
-    """The Git folder at /Users/<me>/<folder>.
-
-    Matched by path, not by repository URL: two Git folders of the same repo share a URL, and
-    prod must never pick up another folder. The Repos list can be empty on Free Edition even
-    for a real Git folder, so fall back to fetching it by its workspace id."""
-    path = f"/Users/{_me(api)}/{folder}"
-    for r in api.call("GET", "/api/2.0/repos").get("repos", []):
-        if r.get("path", "").rstrip("/") == path:
-            return r
-    status = api.call("GET", "/api/2.0/workspace/get-status", params={"path": path})
-    return api.call("GET", f"/api/2.0/repos/{status['resource_id']}")
-
-
-class GitFolderPullRefused(RuntimeError):
-    """Databricks kept refusing the Git folder pull (429). The message says what to do."""
-
-
-def deployed_commit() -> str | None:
-    """The full commit SHA deployed on this machine, or None if unknown (dev, or started by hand)."""
-    value = os.environ.get(DEPLOYED_COMMIT_ENV, "").strip()
-    if not value and DEPLOYED_COMMIT_FILE.is_file():
-        value = DEPLOYED_COMMIT_FILE.read_text(encoding="utf-8").strip()
-    if not value:
-        return None
-    if not re.fullmatch(r"[0-9a-f]{40}", value):
-        log.warning("Ignoring the deployed commit %r: not a 40-character commit SHA", value[:50])
-        return None
-    return value
-
-
-def _is_429(err: requests.HTTPError) -> bool:
-    return err.response is not None and err.response.status_code == 429
-
-
-def _at_commit(repo: dict, commit: str | None) -> bool:
-    return bool(commit) and repo.get("head_commit_id") == commit
-
-
-def pull_git_folder(
-    api: DatabricksAPI,
-    folder: str,
-    branch: str = PROD_GIT_BRANCH,
-    expected_commit: str | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-    waits_minutes: tuple[int, ...] = GIT_PULL_WAITS_MINUTES,
-) -> dict:
-    """Update the Git folder to the latest commit of `branch` (safe to repeat).
-
-    With `expected_commit` (the deployed commit), nothing is pulled when the folder is already
-    there: the weekly run then makes no Repos API write at all. On a 429 it waits minutes (3, 6,
-    12), checks the folder again (a pull in the browser meanwhile counts), and tries again; after
-    the last wait it raises GitFolderPullRefused telling you to pull by hand. Other errors are
-    raised at once."""
-    repo = find_git_folder(api, folder)
-    repo_url = f"/api/2.0/repos/{repo['id']}"
-    if expected_commit and _at_commit(repo, expected_commit):
-        log.info(
-            "Git folder %s already at the deployed commit %s: no pull", repo["path"], expected_commit[:7]
-        )
-        return repo
-
-    for attempt, wait in enumerate((*waits_minutes, None), start=1):
-        try:
-            api.call("PATCH", repo_url, json={"branch": branch})
-            break
-        except requests.HTTPError as err:
-            if not _is_429(err):
-                raise
-            if wait is None:
-                raise GitFolderPullRefused(
-                    f"Databricks refused the Git folder pull {attempt} times over "
-                    f"{sum(waits_minutes)} minutes (429 RESOURCE_EXHAUSTED). Pull it by hand: open "
-                    f"{repo['path']} in Databricks, click the branch name, then Pull"
-                    + (f" (expect commit {expected_commit[:7]})" if expected_commit else "")
-                    + f". Then clear sync_databricks_job with downstream. See {GIT_PULL_RUNBOOK}. "
-                    f"Last error: {err}"
-                ) from err
-            log.warning(
-                "Git folder pull refused (429), try %s of %s; waiting %s minutes",
-                attempt,
-                len(waits_minutes) + 1,
-                wait,
-            )
-            sleep(wait * 60)
-            if expected_commit:
-                try:
-                    repo = api.call("GET", repo_url)
-                except requests.HTTPError as get_err:
-                    if not _is_429(get_err):
-                        raise
-                    continue
-                if _at_commit(repo, expected_commit):
-                    log.info("Git folder %s reached the deployed commit while waiting", repo["path"])
-                    return repo
-
-    repo = api.call("GET", repo_url)
-    head = repo.get("head_commit_id", "")
-    log.info("Git folder %s at %s @ %s", repo["path"], branch, head[:7])
-    if expected_commit and head != expected_commit:
-        # main has moved past what this machine runs (merged, not deployed yet), or the reverse
-        log.warning("Git folder is at %s, but this machine runs %s", head[:7], expected_commit[:7])
-    return repo
-
-
 def bundle_files_root(api: DatabricksAPI, target: str) -> str:
     """The folder `databricks bundle deploy -t <target>` uploads the files to (workspace.file_path)."""
     return f"/Workspace/Users/{_me(api)}/.bundle/{BUNDLE_NAME}/{target}/files"
@@ -216,25 +99,20 @@ def check_bundle_notebooks(api: DatabricksAPI, target: str) -> str:
     except requests.HTTPError as err:
         if err.response is None or err.response.status_code != 404:
             raise
-        raise RuntimeError(
-            f"no notebooks deployed at {root}: run `databricks bundle deploy -t {target} "
-            "--profile bank-health` from the checkout first (docs/runbooks/databricks_bundle.md)"
-        ) from err
+        raise RuntimeError(f"no notebooks deployed at {root}: {HOW_TO_DEPLOY[target]}") from err
     log.info("Notebooks deployed by the bundle at %s", root)
     return root
 
 
 def sync_notebooks(api: DatabricksAPI, s: Settings | None = None) -> str:
-    """Make the job's notebooks current. Returns the workspace folder the job runs from.
+    """Check the job's notebooks are deployed. Returns the workspace folder the job runs from.
 
-    prod: pull the Git folder to main, unless it is already at the deployed commit.
-    dev: check the notebooks deployed by the bundle (`databricks bundle deploy -t dev`)."""
+    Both environments run what `databricks bundle deploy` uploaded (ADR 0011); nothing is pulled
+    or uploaded here."""
     s = s or current_settings()
     if s.databricks_folder is None:
         raise EnvironmentMismatch(f"BANK_HEALTH_ENV={s.name} has no Databricks job")
-    if s.is_prod:
-        return pull_git_folder(api, s.databricks_folder, PROD_GIT_BRANCH, deployed_commit())["path"]
-    return check_bundle_notebooks(api, "dev")
+    return check_bundle_notebooks(api, "prod" if s.is_prod else "dev")
 
 
 def job_settings(repo_path: str, s: Settings | None = None) -> dict:

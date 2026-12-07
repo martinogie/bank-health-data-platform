@@ -2,8 +2,8 @@
 
 Two sources, neither holding a secret:
 - **Databricks tokens:** their expiry dates come from the token API (`/api/2.0/token/list`, the
-  tokens of the user the pipeline's token belongs to: the pipeline's own token and the GitHub
-  bundle-deploy token).
+  tokens of the user the pipeline's token belongs to; since ADR 0011 the bundle deploy uses the
+  pipeline's own token).
 - **`ops/credentials.yml`:** everything else, by date: Snowflake key pairs (they don't expire, so
   each has a rotate-by date: set on + 180 days), and dated reminders (e.g. removing the owner's home
   IP from the network policy on 20 Nov 2026).

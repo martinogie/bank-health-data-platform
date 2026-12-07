@@ -295,8 +295,9 @@ has seen the plan ([ADR 0010](docs/adr/0010-terraform-import-only.md)).
 and on each deploy; no secret is on disk ([vault runbook](docs/runbooks/vault.md)). The VM has a
 reserved IP, and Snowflake accepts the pipeline's login only from it
 ([network policy](docs/runbooks/network_policy.md)). The **Databricks jobs are code** too
-(`databricks.yml`, an Asset Bundle); prod changes deploy after the same approval
-([bundle runbook](docs/runbooks/databricks_bundle.md)).
+(`databricks.yml`, an Asset Bundle), and the bundle deploys the notebooks with each approved VM
+deploy, so the weekly run makes no Git call
+([bundle runbook](docs/runbooks/databricks_bundle.md), [ADR 0011](docs/adr/0011-deploy-notebooks-with-the-bundle.md)).
 
 **Alerts** go to both Slack and Discord ([ADR 0002](docs/adr/0002-alert-channels-slack-and-discord.md)):
 - a task failing after its last retry, naming a Databricks quota stop plainly when that's the
@@ -389,7 +390,7 @@ cd dbt && dbt build                           # models + data tests
 2. **Snowflake:** run `snowflake/setup.sql` as ACCOUNTADMIN, then attach your public key to
    `SVC_BANK_PIPELINE`. For dev and CI, run `snowflake/setup_dev.sql` (see CONTRIBUTING.md).
    Set `BANK_HEALTH_ENV=prod` in the production `.env`.
-3. **Databricks:** link this repo as a Git folder and run `00_setup` once.
+3. **Databricks:** deploy the bundle (`databricks bundle deploy -t <target>`) and run `00_setup` once.
 4. **Airflow:** `cd airflow && docker compose up -d`, open http://localhost:8080, then trigger
    `bank_health_weekly`. The first run loads the full history; later runs only add new data.
 5. **Power BI:** run `snowflake/powerbi_user.sql`, open `powerbi/BankHealth.pbip`, sign in with
@@ -403,8 +404,8 @@ cd dbt && dbt build                           # models + data tests
 ## Repository layout
 
 ```
-.github/      CI (ci.yml), deploy to the VM (deploy.yml), Databricks bundle to prod
-              (databricks_bundle.yml), late-run watchdog, Dependabot
+.github/      CI (ci.yml), deploy to the VM and the Databricks bundle (deploy.yml),
+              late-run watchdog, Dependabot
 airflow/      Docker Compose stack (prod; docker-compose.dev.yaml adds dev), custom image, DAGs
               bank_health_weekly and bank_health_slo_check
 deploy/       deploy.sh and smoke_check.sh (run on the VM by the approved deploy), the Vault fetch

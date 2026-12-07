@@ -263,47 +263,31 @@ def _api(handler):
     return dj.DatabricksAPI(HOST, "dapi-test", session=session), session
 
 
-def _workspace_handler(repos):
-    def handler(method, url, kw):
-        if url.endswith("/scim/v2/Me"):
-            return FakeResponse(payload={"userName": "me@example.com"})
-        if url.endswith("/api/2.0/repos") and method == "GET":
-            return FakeResponse(payload={"repos": repos})
-        if "/api/2.0/repos/" in url:
-            rid = int(url.rsplit("/", 1)[1])
-            return FakeResponse(payload=next(r for r in repos if r["id"] == rid))
-        return FakeResponse(payload={})
-
-    return handler
+def _workspace_handler(method, url, kw):
+    if url.endswith("/scim/v2/Me"):
+        return FakeResponse(payload={"userName": "me@example.com"})
+    return FakeResponse(payload={})
 
 
-SAME_URL = "https://github.com/martinogie/bank-health-data-platform"
-
-
-def test_prod_picks_its_git_folder_by_path_even_if_another_has_the_same_url(monkeypatch):
-    monkeypatch.setenv("BANK_HEALTH_ENV", "prod")
-    repos = [
-        {"id": 1, "url": SAME_URL, "path": "/Users/me@example.com/some-other-copy"},
-        {"id": 2, "url": SAME_URL, "path": "/Users/me@example.com/bank-health-data-platform"},
-    ]
-    api, session = _api(_workspace_handler(repos))
-    assert dj.sync_notebooks(api) == "/Users/me@example.com/bank-health-data-platform"
-    patches = [(url, kw["json"]) for m, url, kw in session.calls if m == "PATCH"]
-    assert patches == [(f"{HOST}/api/2.0/repos/2", {"branch": "main"})]
-
-
-def test_dev_uses_the_bundle_deployed_notebooks_and_never_touches_a_git_folder():
-    # ADR 0011: `databricks bundle deploy -t dev` uploads the notebooks; the pipeline only checks them
-    api, session = _api(_workspace_handler([]))
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_the_pipeline_only_checks_the_bundle_deployed_notebooks(monkeypatch, env):
+    # ADR 0011: `databricks bundle deploy` uploads the notebooks (prod: deploy/bundle_deploy.sh on
+    # the VM); the weekly run makes no Git folder, Repos API or upload call, so no 429 can stop it
+    monkeypatch.setenv("BANK_HEALTH_ENV", env)
+    api, session = _api(_workspace_handler)
     root = dj.sync_notebooks(api)
-    assert root == "/Workspace/Users/me@example.com/.bundle/bank_health/dev/files"
-    assert not any(m == "PATCH" or "/repos" in url for m, url, _ in session.calls)
-    assert all(m == "GET" for m, _url, _kw in session.calls)  # uploads nothing
+    assert root == f"/Workspace/Users/me@example.com/.bundle/bank_health/{env}/files"
+    assert not any("/repos" in url for _m, url, _kw in session.calls)
+    assert all(m == "GET" for m, _url, _kw in session.calls)
     checked = [kw["params"]["path"] for m, url, kw in session.calls if url.endswith("/workspace/get-status")]
     assert checked == [f"{root}/databricks/notebooks/01_bronze"]
 
 
-def test_dev_says_to_deploy_the_bundle_when_no_notebooks_are_there():
+@pytest.mark.parametrize(
+    ("env", "advice"),
+    [("prod", "re-run the latest Deploy workflow run"), ("dev", "databricks bundle deploy -t dev")],
+)
+def test_missing_notebooks_say_how_to_deploy_them(monkeypatch, env, advice):
     def handler(method, url, kw):
         if url.endswith("/scim/v2/Me"):
             return FakeResponse(payload={"userName": "me@example.com"})
@@ -311,9 +295,12 @@ def test_dev_says_to_deploy_the_bundle_when_no_notebooks_are_there():
             return FakeResponse(status_code=404, payload={"error_code": "RESOURCE_DOES_NOT_EXIST"})
         raise AssertionError(url)
 
+    monkeypatch.setenv("BANK_HEALTH_ENV", env)
     api, _ = _api(handler)
-    with pytest.raises(RuntimeError, match="databricks bundle deploy -t dev"):
+    with pytest.raises(RuntimeError, match=advice) as exc:
         dj.sync_notebooks(api)
+    # the failure alert must not report this as the daily compute quota (ingestion/alerts.py)
+    assert "quota" not in str(exc.value).lower()
 
 
 def test_ci_has_no_databricks_job(monkeypatch):

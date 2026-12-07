@@ -9,7 +9,7 @@ before, so the pipeline code is unchanged. Nothing secret stays on disk once the
 
 | Vault secret | Becomes | Used by |
 |---|---|---|
-| `prod-databricks-token` | `DATABRICKS_TOKEN` | Databricks job runs and file uploads |
+| `prod-databricks-token` | `DATABRICKS_TOKEN` | Databricks job runs and file uploads; the bundle deploy in `deploy/bundle_deploy.sh` |
 | `prod-snowflake-private-key` | `/run/bank-health/keys/snowflake_rsa_key.p8` (encrypted) | the Snowflake loads and dbt, as `SVC_BANK_PIPELINE` |
 | `prod-snowflake-key-passphrase` | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | opens that key |
 | `prod-airflow-fernet-key` | `AIRFLOW__CORE__FERNET_KEY` | Airflow encrypts its stored connections and variables with it |

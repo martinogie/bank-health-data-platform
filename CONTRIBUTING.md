@@ -13,7 +13,7 @@ missing or not one of the three values, everything stops with a clear error.
 |---|---|---|---|
 | Where | a dev checkout on your PC (its own folder, `.env`, `keys/`) | GitHub Actions | the machine that runs the schedule: the PC today, the Oracle Cloud Arm VM later |
 | Snowflake | `BANK_HEALTH_DEV` as `SVC_BANK_DEV` / `DEV_ROLE`, warehouse `BANK_DEV_WH` | a temporary `BANK_HEALTH_DEV.CI_<run_id>` schema as `SVC_BANK_CI` / `CI_ROLE`; reads `BANK_HEALTH` | `BANK_HEALTH` as `SVC_BANK_PIPELINE` / `BANK_PIPELINE_ROLE`, warehouse `BANK_WH` |
-| Databricks | catalog `bank_health_dev`, job `bank_health_pipeline_dev`, notebooks uploaded from the checkout | none | catalog `bank_health`, job `bank_health_pipeline`, notebooks from the Git folder on `main` |
+| Databricks | catalog `bank_health_dev`, job `bank_health_pipeline_dev`, notebooks deployed by the bundle from the checkout | none | catalog `bank_health`, job `bank_health_pipeline`, notebooks deployed by the bundle with each VM deploy |
 | Airflow | `docker-compose.yaml` + `docker-compose.dev.yaml`, UI on port 8081 | DAG import only | `docker-compose.yaml`, UI on port 8080 |
 | Model | registers `@candidate` in `bank_health_dev`; reads prod's `@champion`, never moves it | none | `@candidate`, and `@champion` after review |
 | Publishes the watchlist and the dbt manifest | no | no | yes |
