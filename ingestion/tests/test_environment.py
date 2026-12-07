@@ -292,25 +292,28 @@ def test_prod_picks_its_git_folder_by_path_even_if_another_has_the_same_url(monk
     assert patches == [(f"{HOST}/api/2.0/repos/2", {"branch": "main"})]
 
 
-def test_dev_uploads_notebooks_and_never_touches_a_git_folder():
+def test_dev_uses_the_bundle_deployed_notebooks_and_never_touches_a_git_folder():
+    # ADR 0011: `databricks bundle deploy -t dev` uploads the notebooks; the pipeline only checks them
     api, session = _api(_workspace_handler([]))
     root = dj.sync_notebooks(api)
-    assert root == "/Users/me@example.com/bank-health-dev-run"
+    assert root == "/Workspace/Users/me@example.com/.bundle/bank_health/dev/files"
     assert not any(m == "PATCH" or "/repos" in url for m, url, _ in session.calls)
-    imports = [kw["json"]["path"] for m, url, kw in session.calls if url.endswith("/workspace/import")]
-    assert f"{root}/databricks/notebooks/05_score" in imports
-    # sub-folders keep their layout (dev test notebooks in tools/ use %run ../_common)
-    assert f"{root}/databricks/notebooks/tools/test_silver_merge" in imports
-    folders = [kw["json"]["path"] for m, url, kw in session.calls if url.endswith("/workspace/mkdirs")]
-    assert f"{root}/databricks/notebooks/tools" in folders
-    assert not any("__pycache__" in p for p in imports)
+    assert all(m == "GET" for m, _url, _kw in session.calls)  # uploads nothing
+    checked = [kw["params"]["path"] for m, url, kw in session.calls if url.endswith("/workspace/get-status")]
+    assert checked == [f"{root}/databricks/notebooks/01_bronze"]
 
 
-def test_upload_never_overwrites_the_prod_git_folder():
-    api, session = _api(_workspace_handler([]))
-    with pytest.raises(ProdWriteRefused):
-        dj.upload_notebooks(api, "bank-health-data-platform")
-    assert session.calls == []
+def test_dev_says_to_deploy_the_bundle_when_no_notebooks_are_there():
+    def handler(method, url, kw):
+        if url.endswith("/scim/v2/Me"):
+            return FakeResponse(payload={"userName": "me@example.com"})
+        if url.endswith("/workspace/get-status"):
+            return FakeResponse(status_code=404, payload={"error_code": "RESOURCE_DOES_NOT_EXIST"})
+        raise AssertionError(url)
+
+    api, _ = _api(handler)
+    with pytest.raises(RuntimeError, match="databricks bundle deploy -t dev"):
+        dj.sync_notebooks(api)
 
 
 def test_ci_has_no_databricks_job(monkeypatch):

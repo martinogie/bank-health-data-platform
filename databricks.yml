@@ -20,10 +20,6 @@
 bundle:
   name: bank_health
 
-sync:
-  exclude:
-    - "**"
-
 variables:
   env:
     description: Environment the notebooks run as (checked by each notebook against the catalog)
@@ -109,12 +105,21 @@ resources:
 targets:
   dev:
     default: true
+    # ADR 0011: the bundle uploads the notebooks (from this checkout) and the job runs them from the
+    # bundle's own folder. Deploy before a dev run: databricks bundle deploy -t dev --profile bank-health
+    sync:
+      paths:
+        - databricks/notebooks
     variables:
       env: dev
       catalog: bank_health_dev
       job_name: bank_health_pipeline_dev
-      notebook_root: /Users/${workspace.current_user.userName}/bank-health-dev-run/databricks/notebooks
+      notebook_root: ${workspace.file_path}/databricks/notebooks
   prod:
+    # Until the prod step of ADR 0011: no files uploaded; the job runs from the Git folder.
+    sync:
+      exclude:
+        - "**"
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/prod
     variables:

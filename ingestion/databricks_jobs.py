@@ -3,9 +3,10 @@
 What runs where follows BANK_HEALTH_ENV (ingestion/environment.py):
     prod  job bank_health_pipeline      notebooks from the Git folder, pulled to main (skipped when
                                         it is already at the deployed commit, ops/deployed_commit)
-    dev   job bank_health_pipeline_dev  notebooks uploaded from this checkout to a plain
-                                        workspace folder (never a Git folder, so it can't be
-                                        mistaken for prod's)
+    dev   job bank_health_pipeline_dev  notebooks deployed by the bundle (ADR 0011):
+                                        `databricks bundle deploy -t dev` uploads them from a
+                                        checkout to the bundle's own folder; the pipeline only
+                                        checks they are there
 
 The job runs the notebooks in order on serverless compute:
     bronze -> silver -> gold -> train_model -> score
@@ -21,7 +22,6 @@ notebooks current; it no longer rewrites the job, so the two can't overwrite eac
 
 from __future__ import annotations
 
-import base64
 import logging
 import os
 import re
@@ -31,12 +31,13 @@ from pathlib import Path
 
 import requests
 
-from ingestion.environment import SETTINGS, EnvironmentMismatch, ProdWriteRefused, Settings
+from ingestion.environment import EnvironmentMismatch, Settings
 from ingestion.environment import settings as current_settings
 
 log = logging.getLogger(__name__)
 
 PROD_GIT_BRANCH = "main"
+BUNDLE_NAME = "bank_health"  # databricks.yml bundle.name
 # The commit deployed on this machine: written by deploy/deploy.sh to ops/deployed_commit (git-ignored,
 # mounted read-only at /opt/airflow/ops). The environment variable overrides it (tests, manual runs).
 DEPLOYED_COMMIT_FILE = Path(__file__).resolve().parent.parent / "ops" / "deployed_commit"
@@ -49,7 +50,6 @@ GIT_PULL_WAITS_MINUTES = (3, 6, 12)
 # would then report the daily compute quota instead of this 429 (ingestion/alerts.py). The alert adds
 # the runbook link itself.
 GIT_PULL_RUNBOOK = 'the runbook section "Databricks refused a request (429)" linked in the alert'
-NOTEBOOK_DIR = Path(__file__).resolve().parent.parent / "databricks" / "notebooks"
 # Serverless environment version for every notebook (Python 3.11, numpy 1.23). Training and
 # scoring must share it: a pickled model may not load in another one. Model v5 was trained here.
 # Change it only together with a retrain, and update docs/model_card.md and EXPECTED_ENVIRONMENT
@@ -200,33 +200,27 @@ def pull_git_folder(
     return repo
 
 
-def upload_notebooks(api: DatabricksAPI, folder: str, notebook_dir: Path = NOTEBOOK_DIR) -> str:
-    """Copy this checkout's notebooks to /Users/<me>/<folder>/databricks/notebooks (a plain
-    workspace folder). Returns the folder root. Refuses prod's Git folder."""
-    if folder == SETTINGS["prod"].databricks_folder:
-        raise ProdWriteRefused(f"refusing to upload notebooks over the prod Git folder {folder}")
-    # the notebooks and their sub-folders (tools/, e.g. dev test notebooks), keeping the layout
-    files = sorted(p for p in Path(notebook_dir).rglob("*.py") if "__pycache__" not in p.parts)
-    if not files:
-        raise FileNotFoundError(f"no notebooks in {notebook_dir}")
-    root = f"/Users/{_me(api)}/{folder}"
-    target = f"{root}/databricks/notebooks"
-    folders = sorted({f.relative_to(notebook_dir).parent.as_posix() for f in files} - {"."})
-    for sub in [""] + folders:
-        api.call("POST", "/api/2.0/workspace/mkdirs", json={"path": f"{target}/{sub}".rstrip("/")})
-    for f in files:
+def bundle_files_root(api: DatabricksAPI, target: str) -> str:
+    """The folder `databricks bundle deploy -t <target>` uploads the files to (workspace.file_path)."""
+    return f"/Workspace/Users/{_me(api)}/.bundle/{BUNDLE_NAME}/{target}/files"
+
+
+def check_bundle_notebooks(api: DatabricksAPI, target: str) -> str:
+    """The bundle-deployed files root for `target`, after checking the notebooks are there.
+    Uploads nothing: deploying is `databricks bundle deploy`'s job (ADR 0011)."""
+    root = bundle_files_root(api, target)
+    try:
         api.call(
-            "POST",
-            "/api/2.0/workspace/import",
-            json={
-                "path": f"{target}/{f.relative_to(notebook_dir).with_suffix('').as_posix()}",
-                "format": "SOURCE",
-                "language": "PYTHON",
-                "overwrite": True,
-                "content": base64.b64encode(f.read_bytes()).decode(),
-            },
+            "GET", "/api/2.0/workspace/get-status", params={"path": f"{root}/databricks/notebooks/01_bronze"}
         )
-    log.info("Uploaded %s notebooks to %s", len(files), target)
+    except requests.HTTPError as err:
+        if err.response is None or err.response.status_code != 404:
+            raise
+        raise RuntimeError(
+            f"no notebooks deployed at {root}: run `databricks bundle deploy -t {target} "
+            "--profile bank-health` from the checkout first (docs/runbooks/databricks_bundle.md)"
+        ) from err
+    log.info("Notebooks deployed by the bundle at %s", root)
     return root
 
 
@@ -234,13 +228,13 @@ def sync_notebooks(api: DatabricksAPI, s: Settings | None = None) -> str:
     """Make the job's notebooks current. Returns the workspace folder the job runs from.
 
     prod: pull the Git folder to main, unless it is already at the deployed commit.
-    dev: upload this checkout's notebooks."""
+    dev: check the notebooks deployed by the bundle (`databricks bundle deploy -t dev`)."""
     s = s or current_settings()
     if s.databricks_folder is None:
         raise EnvironmentMismatch(f"BANK_HEALTH_ENV={s.name} has no Databricks job")
     if s.is_prod:
         return pull_git_folder(api, s.databricks_folder, PROD_GIT_BRANCH, deployed_commit())["path"]
-    return upload_notebooks(api, s.databricks_folder)
+    return check_bundle_notebooks(api, "dev")
 
 
 def job_settings(repo_path: str, s: Settings | None = None) -> dict:

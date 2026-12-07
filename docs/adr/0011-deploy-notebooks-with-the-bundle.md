@@ -1,6 +1,6 @@
 # ADR 0011: Deploy the notebooks with the bundle, not a Git folder
 
-- **Status:** proposed (30 Nov 2026)
+- **Status:** accepted (7 Dec 2026; proposed 30 Nov 2026)
 - **Incidents:** prod `bank_health_weekly` failed at `sync_databricks_job` on 6 Nov and 30 Nov 2026
   (`PATCH /api/2.0/repos/<id>`: 429 RESOURCE_EXHAUSTED)
 - **Related:** [ADR 0003](0003-databricks-free-edition-limits.md) (Free Edition limits),

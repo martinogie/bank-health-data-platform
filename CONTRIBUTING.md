@@ -47,7 +47,16 @@ checked out there.
 
 ### Run the dev pipeline
 
-The dev DAG stays paused. Run it once, on a small slice, without scheduling anything:
+The dev DAG stays paused. Run it once, on a small slice, without scheduling anything.
+
+First deploy this checkout's notebooks to the dev job (ADR 0011; the pipeline no longer uploads
+them, it only checks they are there). From the repo root:
+
+```bash
+databricks bundle deploy -t dev --profile bank-health
+```
+
+Then:
 
 ```bash
 cd airflow

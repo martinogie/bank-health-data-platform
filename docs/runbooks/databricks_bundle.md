@@ -11,9 +11,16 @@ Both existing jobs were **bound** to the bundle (6 Nov 2026), so deploys update 
 recreated and no duplicate appears. Bundle-managed jobs are locked in the Databricks UI
 (`UI_LOCKED`): change them in `databricks.yml`, not by hand.
 
-The notebooks still reach the workspace as before (prod: the Git folder pulled to main; dev:
-uploaded from a checkout), so the bundle uploads no files. Airflow's `sync_databricks_job` makes the
-notebooks current and **checks** the job exists; it no longer rewrites the job.
+How the notebooks reach the workspace ([ADR 0011](../adr/0011-deploy-notebooks-with-the-bundle.md)):
+
+- **dev:** the bundle uploads `databricks/notebooks` from the checkout to
+  `/Workspace/Users/<me>/.bundle/bank_health/dev/files/databricks/notebooks`, and the dev job runs
+  them from there. Deploy before every dev run: `databricks bundle deploy -t dev --profile bank-health`.
+  `sync_databricks_job` only checks they are there (and says to deploy if not).
+- **prod (until the prod step of ADR 0011):** the Git folder, pulled to main by
+  `sync_databricks_job`; the prod target uploads no files.
+
+`sync_databricks_job` also **checks** the job exists; it no longer rewrites the job.
 
 ## Change the job definition
 
