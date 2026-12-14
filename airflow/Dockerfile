@@ -5,7 +5,7 @@
 # (On 30 Nov 2026 a second version line here was missed by a Dependabot bump: a 3.4.0 base image
 # got Airflow 3.3.2 pip-installed on top.) ingestion/tests/test_airflow_image.py checks that no
 # other Airflow version creeps in and that the compose image tags match this line.
-FROM apache/airflow:3.4.0-python3.12
+FROM apache/airflow:3.4.1-python3.12
 
 # 1. Providers + libraries, pinned by Airflow's tested constraints file for this exact version.
 #    The last line fails the build if pip ever installed a different Airflow than the base image's.
