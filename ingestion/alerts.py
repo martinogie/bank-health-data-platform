@@ -55,6 +55,15 @@ _REFUSED_RE = re.compile(r"resource[_ ]exhausted", re.I)
 REFUSED_LINE = "Databricks refused the request (429 RESOURCE_EXHAUSTED; not confirmed as the daily quota)"
 REFUSED_RUNBOOK = "docs/runbooks/quota_errors.md#databricks-refused-a-request-429"
 
+# 14 Dec 2026: "FEATURE_DISABLED: Triggering new runs for organization <id> is currently disabled
+# temporarily." Databricks paused starting runs for the whole account; nothing ran. run_databricks_job
+# waits it out by itself (ingestion/databricks_refusal.py), so this alert means 24 hours of refusals.
+_PAUSED_RE = re.compile(
+    r"FEATURE_DISABLED[\s\S]*?(?:temporar|new runs)|Triggering new runs[\s\S]*?disabled", re.I
+)
+PAUSED_LINE = "Databricks paused new runs for the account (FEATURE_DISABLED; nothing ran)"
+PAUSED_RUNBOOK = "docs/runbooks/quota_errors.md#databricks-refused-to-start-the-run"
+
 # Snowflake stops a warehouse whose resource monitor has used its credit quota, e.g.
 #   090073 (22000): Warehouse 'BANK_DEV_WH' cannot be resumed because resource monitor
 #   'BANK_DEV_WH_MONITOR' has exceeded its quota.
@@ -98,6 +107,8 @@ def quota_reason(text: Any) -> tuple[str, str] | None:
     monitor = snowflake_monitor_name(text)
     if monitor is not None:
         return f"{SNOWFLAKE_CAP_LINE} ({monitor})", SNOWFLAKE_CAP_RUNBOOK
+    if _PAUSED_RE.search(str(text or "")):
+        return PAUSED_LINE, PAUSED_RUNBOOK
     if is_databricks_quota_error(text):
         return QUOTA_LINE, QUOTA_RUNBOOK
     if _REFUSED_RE.search(str(text or "")):

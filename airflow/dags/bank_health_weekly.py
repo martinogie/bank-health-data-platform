@@ -18,7 +18,7 @@ this DAG fails to load. Only prod publishes the watchlist and the dbt manifest.
 | `save_watermarks` | remember how far we got (after the upload succeeded). Backfill: not moved | writes the same values again |
 | `decide_retrain` | retrain only if a new FDIC quarter arrived or `retrain_model` is true. Backfill: never | pure decision |
 | `sync_databricks_job` | Check the notebooks `databricks bundle deploy` uploaded are there (prod: the VM deploy; dev: from a checkout; ADR 0011) and the job exists (its definition is the bundle's, `databricks.yml`). Read-only: no Git folder or Repos API call | idempotent (GETs only) |
-| `run_databricks_job` | bronze -> silver -> gold -> train (only if `decide_retrain` says so) -> score -> monitor | Auto Loader checkpoints; silver/gold/scores overwrite; job allows 1 run at a time |
+| `run_databricks_job` | bronze -> silver -> gold -> train (only if `decide_retrain` says so) -> score -> monitor | Auto Loader checkpoints; silver/gold/scores overwrite; job allows 1 run at a time. Databricks refusing to start the run (nothing ran): retried every 2 h for up to 24 h; other errors: 1 retry |
 | `load_snowflake` | Databricks exports -> Snowflake `RAW` | each table replaced by an atomic swap |
 | `sanity_check_top20` | fails if the 20 riskiest scored banks include a new bank, a foreign-bank office or a 0% capital ratio | read-only |
 | `prepare_marts` | write, audit, publish: clone MARTS into MARTS_NEXT; `full_refresh=true` rebuilds the incremental marts | MARTS_NEXT is recreated; MARTS untouched |
@@ -65,9 +65,43 @@ from airflow.sdk import Asset, Param, Variable, dag, task
 from cosmos import DbtTaskGroup, ExecutionConfig, ProfileConfig, ProjectConfig, RenderConfig
 from cosmos.constants import LoadMode, SourceRenderingBehavior, TestBehavior
 
-from ingestion import environment
+from ingestion import databricks_refusal, environment
 from ingestion.alerts import AlreadyReported, task_failure_callback
 from ingestion.site_publish import WEEKLY_SUCCESS_ASSET
+
+
+class RunNowWaitingOutRefusals(DatabricksRunNowOperator):
+    """DatabricksRunNowOperator that waits out a refusal to START the run (ingestion/databricks_refusal.py).
+
+    Databricks refused to start the job (FEATURE_DISABLED "disabled temporarily", or 429): re-raise,
+    so Airflow retries in REFUSAL_RETRY_DELAY, for up to REFUSAL_RETRIES tries; one RETRYING message
+    per run. Any other error, or one after the run was created: one retry, then fail at once."""
+
+    def execute(self, context):
+        try:
+            return super().execute(context)
+        except Exception as err:
+            from airflow.sdk.exceptions import AirflowFailException
+
+            ti = context["ti"]
+            text = f"{type(err).__name__}: {err}"
+            started = self.run_id is not None
+            if databricks_refusal.is_start_refusal(text, run_started=started):
+                databricks_refusal.notify_once(
+                    dag_id=ti.dag_id,
+                    task_id=ti.task_id,
+                    run_id=ti.run_id,
+                    try_number=ti.try_number,
+                    max_tries=getattr(ti, "max_tries", None),
+                    error=text,
+                    already_sent_for=lambda: Variable.get(databricks_refusal.NOTICE_VARIABLE, default=None),
+                    mark_sent=lambda run_id: Variable.set(databricks_refusal.NOTICE_VARIABLE, run_id),
+                )
+                raise
+            if databricks_refusal.give_up_now(text, run_started=started, try_number=ti.try_number):
+                raise AirflowFailException(text) from err  # no more tries: don't spend compute again
+            raise
+
 
 # Fails the DAG import (shown in the Airflow UI) if BANK_HEALTH_ENV is missing or invalid, or if
 # .env belongs to another environment. Nothing runs with a guessed environment.
@@ -529,10 +563,13 @@ def bank_health_weekly():
         # The job definition is the bundle's (databricks.yml); only check it exists, never rewrite it.
         return dj.existing_job_id(api, JOB_NAME or "")
 
-    run_databricks_job = DatabricksRunNowOperator(
+    run_databricks_job = RunNowWaitingOutRefusals(
         task_id="run_databricks_job",
         doc_md="Run job bank_health_pipeline (bronze -> silver -> gold -> train if decide_retrain says so -> "
-        "score) on serverless and wait. One retry only, to protect the Free Edition daily quota.",
+        "score) on serverless and wait. If Databricks refuses to start the run (FEATURE_DISABLED "
+        "'disabled temporarily', or 429), nothing ran: it tries again every 2 hours for up to 24 hours, "
+        "with one RETRYING message. Any other failure: one retry only, to protect the Free Edition "
+        "daily quota (docs/runbooks/quota_errors.md).",
         databricks_conn_id="databricks_default",
         job_name=JOB_NAME,
         job_parameters={
@@ -542,7 +579,9 @@ def bank_health_weekly():
         },
         wait_for_termination=True,
         polling_period_seconds=60,
-        retries=1,
+        # Up to 24 h of start refusals (nothing runs); other errors stop after one retry (the class)
+        retries=databricks_refusal.REFUSAL_RETRIES,
+        retry_delay=databricks_refusal.REFUSAL_RETRY_DELAY,
         execution_timeout=timedelta(hours=3),
     )
 
