@@ -64,6 +64,32 @@ text into a test in `ingestion/tests/test_alerts.py` and extend the pattern.
 - The run log keeps a history of run durations (`OPS.PIPELINE_RUNS`). A steady climb in run time
   is the early warning.
 
+## Databricks refused to start the run
+
+`run_databricks_job` asked Databricks to start the weekly job and Databricks said no, **before the
+run existed**: nothing ran and no compute was used. Seen on 14 Dec 2026:
+`FEATURE_DISABLED: Triggering new runs for organization <id> is currently disabled temporarily.`
+(an account-wide pause, cause not documented by Databricks; it had lifted the next day). A 429 /
+`RESOURCE_EXHAUSTED` on the start request counts too.
+
+**The task waits it out by itself** (`ingestion/databricks_refusal.py`): it tries again every
+**2 hours, for up to 24 hours** (12 retries). You get:
+
+- one **RETRYING: bank_health_weekly / run_databricks_job** message at the first refusal, saying
+  when the last try will be. Nothing to do;
+- then the usual **OK** when a try goes through (the LATE alert at 12:00 CT can come first; expected), or
+- **FAILED … Databricks paused new runs for the account** if it is still refused after 24 hours.
+  Then: check your email and the Databricks notifications (bell icon) for a message about the
+  account, and [status.databricks.com](https://status.databricks.com). When it is lifted, **Clear**
+  `run_databricks_job` with *Downstream* (not *Upstream*). Clearing gives it another 12 tries.
+
+Only refusals to start are retried like this. A run that started and then failed (a notebook
+error, a timeout), or any other error, still gets **one** retry and then fails, so a real problem
+can't use the daily quota twelve times.
+
+While the task waits, the run stays *running*: deploys are refused until it ends (expected). To stop
+waiting, mark `run_databricks_job` failed in the UI.
+
 ## Databricks refused a request (429)
 
 The alert says **Databricks refused the request (429 RESOURCE_EXHAUSTED; not confirmed as the
@@ -80,7 +106,9 @@ pull-and-clear steps of the stopgap (PR #75) are gone with it.
 
 If you see this alert now:
 
-1. **Which task?** If it is `run_databricks_job`, check it isn't the compute quota first:
+1. **Which task?** If it is `run_databricks_job` and the run never started, it already retried for
+   24 hours ([above](#databricks-refused-to-start-the-run)). If a run started, check it isn't the
+   compute quota first:
    Databricks → *Jobs & Pipelines* → *Runs*; if runs used a lot of compute today, follow
    [the daily quota section](#databricks-free-edition-daily-quota).
 2. **Otherwise** it is a short refusal on another call: wait an hour, then **Clear** the failed task

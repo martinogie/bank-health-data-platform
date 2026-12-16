@@ -8,6 +8,8 @@ never reaches the prod channel. Why both, and why webhooks:
 | Alert | Sent when | Sent by |
 |---|---|---|
 | **FAILED: bank_health_weekly / \<task\>** | a task fails after its last retry | `on_failure_callback` on every task (`ingestion/alerts.py`) |
+| **RETRYING: bank_health_weekly / run_databricks_job** | Databricks refused to start the job (nothing ran); the task tries again every 2 h for up to 24 h. Once per run | the task itself (`ingestion/databricks_refusal.py`) |
+| … **Databricks paused new runs for the account** | still refused after 24 h of tries | `on_failure_callback`, with that line ([quota_errors.md](quota_errors.md#databricks-refused-to-start-the-run)) |
 | … **Databricks Free Edition daily quota reached** | the failure text is a Databricks quota stop | the same, with that line added ([quota_errors.md](quota_errors.md)) |
 | **FAILED … check_freshness** | marts not rebuilt this run, an old FDIC quarter, or scored banks out of range | task `check_freshness` |
 | **FAILED … check_volumes** | a layer's row count dropped or jumped beyond its threshold | task `check_volumes` |
@@ -113,6 +115,8 @@ used up by dev work (30 Oct 2026) also stopped the watchdog.
 | Alert | First steps |
 |---|---|
 | FAILED, any task | Open the **Log** link (through the tunnel: `ssh bank-health-vm`, then the link). Fix the cause, then **clear** the failed task in the UI: Airflow re-runs it and everything after it. Every task is safe to re-run (the DAG's docs list why). |
+| RETRYING | Nothing to do: wait for OK or FAILED. [quota_errors.md](quota_errors.md#databricks-refused-to-start-the-run). |
+| … Databricks paused new runs | 24 h of refusals: check your email, Databricks notifications and status.databricks.com, then clear `run_databricks_job` with Downstream. |
 | … Databricks quota | Don't retry today. [quota_errors.md](quota_errors.md). |
 | FAILED check_freshness | Which check? *Not rebuilt:* dbt stopped early; look at the `dbt_build` tasks. *Old FDIC quarter:* the FDIC may be late (check BankFind), or the download missed it. *Scored banks out of range:* look at `05_score` in Databricks. The watchlist was **not** published. |
 | FAILED check_volumes | The message names the layer, its value, the median and the threshold. A backfill's extra bronze rows never fail it (they are only reported). Another real cause is fine: re-run `check_volumes` once you're satisfied. Otherwise find the layer that changed. The watchlist was **not** published. |

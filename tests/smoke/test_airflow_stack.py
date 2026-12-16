@@ -116,8 +116,9 @@ def test_dag_tasks_retries_docs_and_order(dag_facts):
     tasks = dag_facts["bank_health_weekly"]["tasks"]
     assert CORE_TASKS <= set(tasks)
     for task_id in CORE_TASKS:
-        # 1 retry protects the Databricks quota
-        expected = {"run_databricks_job": 1}.get(task_id, 2)
+        # run_databricks_job: 12 tries 2 h apart, but only refusals to start (nothing runs) use them;
+        # other errors stop after 1 retry, to protect the Databricks quota (ingestion/databricks_refusal.py)
+        expected = {"run_databricks_job": 12}.get(task_id, 2)
         assert tasks[task_id]["retries"] == expected, task_id
         assert tasks[task_id]["has_doc_md"], f"{task_id} has no task docs"
     # every run starts by logging and checking the environment (read-only, no retries)
